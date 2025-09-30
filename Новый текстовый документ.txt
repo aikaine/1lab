@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+
+// ======= Структуры Currency и Money =======
+
+public readonly struct Currency : IEquatable<Currency>
+{
+    public readonly string Code;
+
+    public Currency(string code)
+    {
+        Code = ValidateCode(code);
+    }
+
+    private static string ValidateCode(string code)
+    {
+        if (code == null)
+            throw new ArgumentNullException("Код не может быть пустым", nameof(code));
+        if (code.Length != 3)
+            throw new ArgumentException("Длина кода должна быть равна трём", nameof(code));
+        foreach (char c in code)
+        {
+            if (c < 'A' || c > 'Z')
+                throw new ArgumentException("Код поддерживает только заглавные латинские буквы", nameof(code));
+        }
+        return code;
+    }
+
+    public bool Equals(Currency other) => Code == other.Code;
+
+    public override bool Equals(object obj) => obj is Currency other && Equals(other);
+
+    public override int GetHashCode() => Code?.GetHashCode() ?? 0;
+
+    public static bool operator ==(Currency left, Currency right) => left.Equals(right);
+
+    public static bool operator !=(Currency left, Currency right) => !left.Equals(right);
+
+    public override string ToString() => Code;
+}
+
+public readonly struct Money : IEquatable<Money>
+{
+    public decimal Amount { get; }
+    public Currency Currency { get; }
+
+    public Money(decimal amount, Currency currency)
+    {
+        if (amount == decimal.MaxValue || amount == decimal.MinValue)
+            throw new ArgumentException("Сумма слишком большая", nameof(amount));
+
+        Amount = amount;
+        Currency = currency;
+    }
+
+    public bool Equals(Money other) =>
+        Currency == other.Currency && Amount == other.Amount;
+
+    public override bool Equals(object obj) => obj is Money other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        unchecked
+        {
+            int hash = 17;
+            hash = hash * 23 + Amount.GetHashCode();
+            hash = hash * 23 + Currency.GetHashCode();
+            return hash;
+        }
+    }
+
+    public static bool operator ==(Money left, Money right) => left.Equals(right);
+
+    public static bool operator !=(Money left, Money right) => !left.Equals(right);
+
+    public Money Add(Money other)
+    {
+        ValidateSameCurrency(other);
+        return new Money(Amount + other.Amount, Currency);
+    }
+
+    public Money Subtract(Money other)
+    {
+        ValidateSameCurrency(other);
+        return new Money(Amount - other.Amount, Currency);
+    }
+
+    public static Money operator +(Money left, Money right) => left.Add(right);
+
+    public static Money operator -(Money left, Money right) => left.Subtract(right);
+
+    private void ValidateSameCurrency(Money other)
+    {
+        if (Currency != other.Currency)
+            throw new InvalidOperationException(
+                $"Невозможно выполнить операцию с разными валютами: {Currency} и {other.Currency}");
+    }
+
+    public override string ToString() => $"{Amount} {Currency}";
+}
+
+// ======= Класс Wallet =======
+
+public class Wallet
+{
+    private readonly Dictionary<Currency, Money> _balances = new Dictionary<Currency, Money>();
+
+    public Money? this[Currency currency]
+    {
+        get => _balances.TryGetValue(currency, out Money balance) ? balance : (Money?)null;
+        set
+        {
+            if (value != null && value.Value.Currency != currency)
+                throw new InvalidOperationException(
+                    $"Нельзя установить баланс для валюты {value.Value.Currency}, отличной от индекса {currency}.");
+
+            if (value == null)
+                _balances.Remove(currency);
+            else
+                _balances[currency] = value.Value;
+        }
+    }
+
+    public void Deposit(in Money amount)
+    {
+        if (_balances.TryGetValue(amount.Currency, out Money existing))
+            _balances[amount.Currency] = existing.Add(amount);
+        else
+            _balances[amount.Currency] = amount;
+    }
+
+    public bool TryWithdraw(in Money amount, out Money newBalance)
+    {
+        newBalance = new Money(0, amount.Currency);
+
+        if (!_balances.TryGetValue(amount.Currency, out Money existing))
+            return false;
+
+        if (existing.Amount < amount.Amount)
+            return false;
+
+        newBalance = new Money(existing.Amount - amount.Amount, amount.Currency);
+        _balances[amount.Currency] = newBalance;
+        return true;
+    }
+
+    public IReadOnlyCollection<Currency> Currencies => new ReadOnlyCollection<Currency>(_balances.Keys.ToList());
+
+    public override string ToString()
+    {
+        if (_balances.Count == 0) return "Кошелек пуст";
+        return string.Join(", ", _balances.Values.Select(m => m.ToString()));
+    }
+}
+
+// ======= Консольная программа =======
+
+namespace test
+{
+    internal class Program
+    {
+        static void Main(string[] args)
+        {
+            Wallet wallet = new Wallet();
+            bool exit = false;
+
+            while (!exit)
+            {
+                ShowMenu();
+                string choice = Console.ReadLine();
+
+                switch (choice)
+                {
+                    case "1":
+                        AddMoneyToWallet(wallet);
+                        break;
+                    case "2":
+                        ShowWallet(wallet);
+                        break;
+                    case "3":
+                        WithdrawMoney(wallet);
+                        break;
+                    case "4":
+                        exit = true;
+                        Console.WriteLine("Выход из программы...");
+                        break;
+                    default:
+                        Console.WriteLine("Неверный выбор. Попробуйте снова.");
+                        break;
+                }
+
+                Console.WriteLine("\nНажмите любую клавишу для продолжения...");
+                Console.ReadKey();
+                Console.Clear();
+            }
+        }
+
+        static void ShowMenu()
+        {
+            Console.WriteLine("=== МЕНЮ КОШЕЛЬКА ===");
+            Console.WriteLine("1. Положить деньги");
+            Console.WriteLine("2. Показать балансы");
+            Console.WriteLine("3. Снять деньги");
+            Console.WriteLine("4. Выход");
+            Console.Write("Выберите операцию: ");
+        }
+
+        static void AddMoneyToWallet(Wallet wallet)
+        {
+            try
+            {
+                Console.Write("Введите код валюты (3 заглавные латинские буквы): ");
+                string code = Console.ReadLine().ToUpper();
+                Currency currency = new Currency(code);
+
+                Console.Write("Введите сумму: ");
+                decimal amount = decimal.Parse(Console.ReadLine());
+
+                Money money = new Money(amount, currency);
+                wallet.Deposit(money);
+                Console.WriteLine($"Добавлено: {money}");
+            }
+            catch (FormatException)
+            {
+                Console.WriteLine("Ошибка: Введите корректное число.");
+            }
+            catch (ArgumentException ex)
+            {
+                Console.WriteLine($"Ошибка: {ex.Message}");
+            }
+            catch (InvalidOperationException ex)
+            {
+                Console.WriteLine($"Ошибка: {ex.Message}");
+            }
+        }
+
+        static void ShowWallet(Wallet wallet)
+        {
+            Console.WriteLine("=== БАЛАНСЫ КОШЕЛЬКА ===");
+            if (!wallet.Currencies.Any())
+            {
+                Console.WriteLine("Кошелек пуст.");
+                return;
+            }
+
+            foreach (var currency in wallet.Currencies)
+            {
+                Money? balance = wallet[currency];
+                Console.WriteLine($"{currency}: {balance?.Amount ?? 0}");
+            }
+        }
+
+        static void WithdrawMoney(Wallet wallet)
+        {
+            try
+            {
+                Console.Write("Введите код валюты: ");
+                string code = Console.ReadLine().ToUpper();
+                Currency currency = new Currency(code);
+
+                Console.Write("Введите сумму для снятия: ");
+                decimal amount = decimal.Parse(Console.ReadLine());
+
+                Money money = new Money(amount, currency);
+
+                if (wallet.TryWithdraw(money, out Money newBalance))
+                {
+                    Console.WriteLine($"Снято: {money}. Новый баланс: {newBalance}");
+                }
+                else
+                {
+                    Console.WriteLine("Ошибка: недостаточно средств или валюты нет в кошельке.");
+                }
+            }
+            catch (FormatException)
+            {
+                Console.WriteLine("Ошибка: Введите корректное число.");
+            }
+            catch (ArgumentException ex)
+            {
+                Console.WriteLine($"Ошибка: {ex.Message}");
+            }
+        }
+    }
+}
